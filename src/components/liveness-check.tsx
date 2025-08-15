@@ -6,6 +6,7 @@ import { useToast } from '@/hooks/use-toast';
 import { uploadSelfie } from '@/app/actions';
 import { Loader2, Camera, ArrowLeft, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { centerFace } from '@/ai/flows/center-face-flow';
 
 interface LivenessCheckProps {
   phoneNumber: string;
@@ -24,6 +25,9 @@ export default function LivenessCheck({ phoneNumber, authToken, onUploadSuccess,
   const [countdown, setCountdown] = useState<number | null>(null);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const [guidance, setGuidance] = useState<string>('Please position your face in the center.');
+  const guidanceIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const [isCentered, setIsCentered] = useState(false);
 
   const startCamera = useCallback(async () => {
     try {
@@ -48,14 +52,64 @@ export default function LivenessCheck({ phoneNumber, authToken, onUploadSuccess,
     }
   }, []);
 
+  const stopGuidance = useCallback(() => {
+    if (guidanceIntervalRef.current) {
+      clearInterval(guidanceIntervalRef.current);
+      guidanceIntervalRef.current = null;
+    }
+  }, []);
+  
+  const startGuidance = useCallback(() => {
+    stopGuidance();
+
+    guidanceIntervalRef.current = setInterval(async () => {
+        if (videoRef.current && canvasRef.current && !capturedImage) {
+            const video = videoRef.current;
+            const canvas = canvasRef.current;
+            const context = canvas.getContext('2d');
+            if (context) {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const dataUrl = canvas.toDataURL('image/jpeg');
+
+                try {
+                    const result = await centerFace({ photoDataUri: dataUrl });
+                    if (result.isCentered) {
+                        setGuidance('Great, hold steady!');
+                        setIsCentered(true);
+                    } else {
+                        setGuidance(result.guidance);
+                        setIsCentered(false);
+                    }
+                } catch (e) {
+                    console.error("Error from face centering flow:", e);
+                    setGuidance('Please position your face in the center.');
+                    setIsCentered(false);
+                }
+            }
+        }
+    }, 2000); // Check every 2 seconds
+  }, [capturedImage, stopGuidance]);
+
+
   useEffect(() => {
     startCamera();
     return () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
       }
+      stopGuidance();
     };
-  }, [startCamera]);
+  }, [startCamera, stopGuidance]);
+
+  useEffect(() => {
+    if (isCameraReady && !capturedImage) {
+      startGuidance();
+    } else {
+      stopGuidance();
+    }
+  }, [isCameraReady, capturedImage, startGuidance, stopGuidance]);
 
   const handleCapture = () => {
     setCountdown(3);
@@ -77,6 +131,7 @@ export default function LivenessCheck({ phoneNumber, authToken, onUploadSuccess,
           setCapturedImage(dataUrl);
           streamRef.current?.getTracks().forEach(track => track.stop());
           setIsCameraReady(false);
+          stopGuidance();
         }
       }
     }, 3000);
@@ -84,6 +139,8 @@ export default function LivenessCheck({ phoneNumber, authToken, onUploadSuccess,
   
   const handleRetake = () => {
     setCapturedImage(null);
+    setIsCentered(false);
+    setGuidance('Please position your face in the center.');
     startCamera();
   };
 
@@ -98,8 +155,6 @@ export default function LivenessCheck({ phoneNumber, authToken, onUploadSuccess,
     formData.append('image', file);
     formData.append('username', phoneNumber);
 
-    // In a real scenario, you'd pass the auth token.
-    // For now, it's implicitly handled if it were a cookie.
     const result = await uploadSelfie(formData);
     setIsUploading(false);
 
@@ -125,14 +180,15 @@ export default function LivenessCheck({ phoneNumber, authToken, onUploadSuccess,
         {capturedImage ? (
           <img src={capturedImage} alt="Captured selfie" className="object-cover w-full h-full" />
         ) : (
-          <video ref={videoRef} className={`w-full h-full object-cover ${isCameraReady ? 'block' : 'hidden'}`} playsInline />
+          <video ref={videoRef} className={`w-full h-full object-cover ${isCameraReady ? 'block' : 'hidden'}`} playsInline muted/>
         )}
 
         {!isCameraReady && !capturedImage && <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />}
         
         {isCameraReady && !capturedImage && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-3/4 h-3/4 border-4 border-dashed border-primary/50 rounded-full" />
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <div className="w-3/4 h-3/4 border-4 border-dashed rounded-full" style={{borderColor: isCentered ? 'hsl(var(--primary))' : 'hsl(var(--primary) / 0.5)'}} />
+                <p className="absolute bottom-4 bg-black/50 text-white px-2 py-1 rounded-md">{guidance}</p>
                 {countdown !== null && (
                     <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                         <span className="text-white font-bold text-8xl">{countdown}</span>
@@ -155,7 +211,7 @@ export default function LivenessCheck({ phoneNumber, authToken, onUploadSuccess,
           </Button>
         </div>
       ) : (
-        <Button onClick={handleCapture} className="w-full" disabled={!isCameraReady || countdown !== null}>
+        <Button onClick={handleCapture} className="w-full" disabled={!isCameraReady || countdown !== null || !isCentered}>
           <Camera className="mr-2 h-4 w-4" />
           {countdown !== null ? `Capturing...` : 'Take Selfie'}
         </Button>
