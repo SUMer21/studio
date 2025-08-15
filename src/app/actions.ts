@@ -55,11 +55,8 @@ export async function verifyOtp(phoneNumber: string, otp: string): Promise<{ suc
   // Simulate network delay
   await new Promise(resolve => setTimeout(resolve, 1500));
 
-  // Simulate incorrect OTP
-  if (otp !== '123456') {
-    return { success: false, error: 'Invalid or expired OTP. Please try again.' };
-  }
-
+  // Any 6-digit OTP is now considered valid for testing purposes.
+  
   // Simulate success and return a mock JWT
   const mockJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
   return { success: true, token: mockJwt };
